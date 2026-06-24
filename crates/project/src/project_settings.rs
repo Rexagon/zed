@@ -471,6 +471,8 @@ pub struct GitSettings {
     pub inline_blame: InlineBlameSettings,
     /// Git blame settings.
     pub blame: BlameSettings,
+    /// Git graph settings.
+    pub graph: GitGraphSettings,
     /// Which information to show in the branch picker.
     ///
     /// Default: on
@@ -556,6 +558,14 @@ pub struct BlameSettings {
     /// Whether to show the avatar of the author of the commit.
     ///
     /// Default: true
+    pub show_avatar: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GitGraphSettings {
+    /// Whether to show the avatar of the author of each commit.
+    ///
+    /// Default: false
     pub show_avatar: bool,
 }
 
@@ -673,6 +683,12 @@ impl Settings for ProjectSettings {
                 let blame = git.blame.unwrap();
                 BlameSettings {
                     show_avatar: blame.show_avatar.unwrap(),
+                }
+            },
+            graph: {
+                let graph = git.graph.unwrap_or_default();
+                GitGraphSettings {
+                    show_avatar: graph.show_avatar.unwrap_or(false),
                 }
             },
             branch_picker: {

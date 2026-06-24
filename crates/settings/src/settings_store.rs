@@ -2510,6 +2510,34 @@ mod tests {
     }
 
     #[gpui::test]
+    fn test_update_git_graph_settings(cx: &mut App) {
+        let store = SettingsStore::new(cx, &test_settings());
+
+        let actual = store
+            .new_text_for_update("{}".to_string(), |current| {
+                current
+                    .git
+                    .get_or_insert_default()
+                    .graph
+                    .get_or_insert_default()
+                    .show_avatar = Some(true);
+            })
+            .unwrap();
+        pretty_assertions::assert_str_eq!(
+            actual,
+            r#"{
+              "git": {
+                "graph": {
+                  "show_avatar": true
+                }
+              }
+            }
+            "#
+            .unindent()
+        );
+    }
+
+    #[gpui::test]
     fn test_global_settings(cx: &mut App) {
         let mut store = SettingsStore::new(cx, &test_settings());
         store.register_setting::<ItemSettings>();

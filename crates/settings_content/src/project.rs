@@ -536,6 +536,8 @@ pub struct GitSettings {
     pub inline_blame: Option<InlineBlameSettings>,
     /// Git blame settings.
     pub blame: Option<BlameSettings>,
+    /// Git graph settings.
+    pub graph: Option<GitGraphSettings>,
     /// Which information to show in the branch picker.
     ///
     /// Default: on
@@ -652,6 +654,16 @@ pub struct BlameSettings {
     /// Whether to show the avatar of the author of the commit.
     ///
     /// Default: true
+    pub show_avatar: Option<bool>,
+}
+
+#[with_fallible_options]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize, JsonSchema, MergeFrom)]
+#[serde(rename_all = "snake_case")]
+pub struct GitGraphSettings {
+    /// Whether to show the avatar of the author of each commit.
+    ///
+    /// Default: false
     pub show_avatar: Option<bool>,
 }
 

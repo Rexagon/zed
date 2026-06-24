@@ -44,9 +44,17 @@ impl GitRemote {
         commit: SharedString,
         author_email: Option<SharedString>,
         client: Arc<dyn HttpClient>,
+        preferred_size: AuthorAvatarSize,
     ) -> Option<Url> {
         self.host
-            .commit_author_avatar_url(&self.owner, &self.repo, commit, author_email, client)
+            .commit_author_avatar_url(
+                &self.owner,
+                &self.repo,
+                commit,
+                author_email,
+                client,
+                preferred_size,
+            )
             .await
             .ok()
             .flatten()
@@ -142,8 +150,25 @@ pub trait GitHostingProvider {
         _commit: SharedString,
         _author_email: Option<SharedString>,
         _http_client: Arc<dyn HttpClient>,
+        _preferred_size: AuthorAvatarSize,
     ) -> Result<Option<Url>> {
         Ok(None)
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuthorAvatarSize {
+    #[default]
+    Full,
+    Small,
+}
+
+impl AuthorAvatarSize {
+    pub fn estimated_px_size(self) -> usize {
+        match self {
+            Self::Full => 128,
+            Self::Small => 24,
+        }
     }
 }
 

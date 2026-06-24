@@ -1,6 +1,7 @@
 use crate::commit_view::CommitView;
 use editor::hover_markdown_style;
 use futures::Future;
+use git::AuthorAvatarSize;
 use git::blame::BlameEntry;
 use git::repository::CommitSummary;
 use git::{GitRemote, commit::ParsedCommitMessage};
@@ -108,8 +109,12 @@ impl<'a> CommitAvatar<'a> {
         let remote = self
             .remote
             .filter(|remote| remote.host_supports_avatars())?;
-        let avatar_url =
-            CommitAvatarAsset::new(remote.clone(), self.sha.clone(), self.author_email.clone());
+        let avatar_url = CommitAvatarAsset::new(
+            remote.clone(),
+            self.sha.clone(),
+            self.author_email.clone(),
+            AuthorAvatarSize::Full,
+        );
 
         let url = window.use_asset::<CommitAvatarAsset>(&avatar_url, cx)??;
         Some(Avatar::new(url.to_string()))
@@ -117,25 +122,33 @@ impl<'a> CommitAvatar<'a> {
 }
 
 #[derive(Clone, Debug)]
-struct CommitAvatarAsset {
+pub struct CommitAvatarAsset {
     sha: SharedString,
     author_email: Option<SharedString>,
     remote: GitRemote,
+    preferred_size: AuthorAvatarSize,
 }
 
 impl Hash for CommitAvatarAsset {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.sha.hash(state);
         self.remote.host.name().hash(state);
+        self.preferred_size.hash(state);
     }
 }
 
 impl CommitAvatarAsset {
-    fn new(remote: GitRemote, sha: SharedString, author_email: Option<SharedString>) -> Self {
+    pub fn new(
+        remote: GitRemote,
+        sha: SharedString,
+        author_email: Option<SharedString>,
+        preferred_size: AuthorAvatarSize,
+    ) -> Self {
         Self {
             remote,
             sha,
             author_email,
+            preferred_size,
         }
     }
 }
@@ -153,7 +166,12 @@ impl Asset for CommitAvatarAsset {
         async move {
             source
                 .remote
-                .avatar_url(source.sha, source.author_email, client)
+                .avatar_url(
+                    source.sha,
+                    source.author_email,
+                    client,
+                    source.preferred_size,
+                )
                 .await
                 .map(|url| SharedString::from(url.to_string()))
         }

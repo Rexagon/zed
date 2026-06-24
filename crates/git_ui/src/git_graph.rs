@@ -1,3 +1,4 @@
+use crate::commit_tooltip::CommitAvatarAsset;
 use crate::{
     commit_tooltip::{CommitAvatar, CommitDetails, CommitTooltip},
     commit_view::CommitView,
@@ -19,10 +20,10 @@ use git::{
 use gpui::{
     Action, Anchor, AnyElement, App, Bounds, ClickEvent, ClipboardItem, DefiniteLength,
     DismissEvent, DragMoveEvent, ElementId, Empty, Entity, EventEmitter, FocusHandle, Focusable,
-    Hsla, MouseButton, MouseDownEvent, PathBuilder, Pixels, Point, ScrollStrategy,
-    ScrollWheelEvent, SharedString, Subscription, Task, TextStyleRefinement,
-    UniformListScrollHandle, WeakEntity, Window, actions, anchored, deferred, point, prelude::*,
-    px, uniform_list,
+    Hsla, ImgResourceLoader, MouseButton, MouseDownEvent, PathBuilder, Pixels, Point, Resource,
+    ScrollStrategy, ScrollWheelEvent, SharedString, SharedUri, Subscription, Task,
+    TextStyleRefinement, UniformListScrollHandle, WeakEntity, Window, actions, anchored, deferred,
+    point, prelude::*, px, uniform_list,
 };
 use language::line_diff;
 use menu::{Cancel, SelectFirst, SelectLast, SelectNext, SelectPrevious};
@@ -33,11 +34,13 @@ use project::{
         CommitDataState, GitGraphEvent, GitStore, GitStoreEvent, GraphDataResponse, Repository,
         RepositoryEvent, RepositoryId,
     },
+    project_settings::ProjectSettings,
 };
 use search::{
     SearchOption, SearchOptions, SearchSource, SelectNextMatch, SelectPreviousMatch,
     ToggleCaseSensitive, buffer_search,
 };
+use settings::Settings as _;
 use smallvec::{SmallVec, smallvec};
 use std::{
     cell::Cell,
@@ -62,9 +65,10 @@ use workspace::{
     item::{Item, ItemEvent, TabTooltipContent},
 };
 
-const COMMIT_CIRCLE_RADIUS: Pixels = px(3.5);
+const COMMIT_CIRCLE_RADIUS: Pixels = px(11.);
 const COMMIT_CIRCLE_STROKE_WIDTH: Pixels = px(1.5);
-const LANE_WIDTH: Pixels = px(16.0);
+const COMMIT_AVATAR_SIZE: Pixels = px(18.);
+const LANE_WIDTH: Pixels = px(22.0);
 const LEFT_PADDING: Pixels = px(12.0);
 const LINE_WIDTH: Pixels = px(1.5);
 const RESIZE_HANDLE_WIDTH: f32 = 8.0;
@@ -73,7 +77,15 @@ const COMMIT_TAG_LIST_WIDTH_IN_REMS: Rems = rems(10.);
 const CUSTOM_GIT_COMMANDS_DOCS_SLUG: &str = "tasks#custom-git-commands";
 // Extra vertical breathing room added to the UI line height when computing
 // the git graph's row height, so commit dots and lines have space around them.
-const ROW_VERTICAL_PADDING: Pixels = px(4.0);
+const ROW_VERTICAL_PADDING: Pixels = px(6.0);
+
+struct GraphViewport {
+    row_height: Pixels,
+    first_visible_row: usize,
+    vertical_scroll_offset: Pixels,
+    graph_width: Pixels,
+    range: Range<usize>,
+}
 
 struct CopiedState {
     copied_at: Option<Instant>,
@@ -1260,6 +1272,20 @@ fn lane_center_x(bounds: Bounds<Pixels>, lane: f32) -> Pixels {
     bounds.origin.x + LEFT_PADDING + lane * LANE_WIDTH + LANE_WIDTH / 2.0
 }
 
+fn graph_avatar_origin(
+    lane: usize,
+    visible_row: usize,
+    row_height: Pixels,
+    vertical_scroll_offset: Pixels,
+) -> Point<Pixels> {
+    let center_x = LEFT_PADDING + lane as f32 * LANE_WIDTH + LANE_WIDTH / 2.;
+    let center_y = visible_row as f32 * row_height + row_height / 2. - vertical_scroll_offset;
+    point(
+        center_x - COMMIT_AVATAR_SIZE / 2.,
+        center_y - COMMIT_AVATAR_SIZE / 2.,
+    )
+}
+
 fn to_row_center(
     to_row: usize,
     row_height: Pixels,
@@ -1441,6 +1467,52 @@ impl GitGraph {
             .unwrap_or_else(|| self.graph_canvas_content_width())
     }
 
+    fn graph_viewport(&self, window: &Window, cx: &App) -> GraphViewport {
+        let row_height = Self::row_height(window, cx);
+        let visible_row_count = self.visible_row_count(window, cx);
+        let table_state = self.table_interaction_state.read(cx);
+        let viewport_height = table_state
+            .scroll_handle
+            .0
+            .borrow()
+            .last_item_size
+            .map(|size| size.item.height)
+            .unwrap_or(window.viewport_size().height);
+        let loaded_commit_count = self.graph_data.commits.len();
+
+        let content_height = row_height * loaded_commit_count;
+        let max_scroll = (content_height - viewport_height).max(px(0.));
+        let scroll_offset_y = (-table_state.scroll_offset().y).clamp(px(0.), max_scroll);
+
+        let first_visible_row = (scroll_offset_y / row_height).floor() as usize;
+        let vertical_scroll_offset = scroll_offset_y - (first_visible_row as f32 * row_height);
+
+        let graph_viewport_width = self.graph_viewport_width(window, cx);
+        let graph_width = self.graph_canvas_content_width().max(graph_viewport_width);
+        let last_visible_row = first_visible_row + visible_row_count + 1;
+        let range = first_visible_row.min(loaded_commit_count.saturating_sub(1))
+            ..last_visible_row.min(loaded_commit_count);
+
+        GraphViewport {
+            row_height,
+            first_visible_row,
+            vertical_scroll_offset,
+            graph_width,
+            range,
+        }
+    }
+
+    fn git_remote(&self, repository: &Repository, cx: &mut App) -> Option<GitRemote> {
+        let remote_url = repository.default_remote_url()?;
+        let provider_registry = GitHostingProviderRegistry::default_global(cx);
+        let (provider, parsed) = parse_git_remote_url(provider_registry, &remote_url)?;
+        Some(GitRemote {
+            host: provider,
+            owner: parsed.owner.into(),
+            repo: parsed.repo.into(),
+        })
+    }
+
     pub fn new(
         repo_id: RepositoryId,
         git_store: Entity<GitStore>,
@@ -1522,9 +1594,12 @@ impl GitGraph {
             })
         };
         let mut row_height = Self::row_height(window, cx);
+        let mut show_avatar = ProjectSettings::get_global(cx).git.graph.show_avatar;
 
         cx.observe_global_in::<settings::SettingsStore>(window, move |this, window, cx| {
             let new_row_height = Self::row_height(window, cx);
+            let new_show_avatar = ProjectSettings::get_global(cx).git.graph.show_avatar;
+            let mut should_notify = false;
             if new_row_height != row_height {
                 // The `uniform_list` powering the table caches the item size
                 // from its last layout; invalidate it so it re-measures with
@@ -1533,6 +1608,13 @@ impl GitGraph {
                     state.scroll_handle.0.borrow_mut().last_item_size = None;
                 });
                 row_height = new_row_height;
+                should_notify = true;
+            }
+            if new_show_avatar != show_avatar {
+                show_avatar = new_show_avatar;
+                should_notify = true;
+            }
+            if should_notify {
                 cx.notify();
             }
         })
@@ -2839,16 +2921,7 @@ impl GitGraph {
             })
             .unwrap_or_default();
 
-        let remote = repository.update(cx, |repo, cx| {
-            let remote_url = repo.default_remote_url()?;
-            let provider_registry = GitHostingProviderRegistry::default_global(cx);
-            let (provider, parsed) = parse_git_remote_url(provider_registry, &remote_url)?;
-            Some(GitRemote {
-                host: provider,
-                owner: parsed.owner.into(),
-                repo: parsed.repo.into(),
-            })
-        });
+        let remote = repository.update(cx, |repository, cx| self.git_remote(repository, cx));
 
         let avatar = {
             let author_email_for_avatar = if author_email.is_empty() {
@@ -3241,43 +3314,20 @@ impl GitGraph {
     }
 
     fn render_graph_canvas(&self, window: &Window, cx: &mut Context<GitGraph>) -> impl IntoElement {
-        let row_height = Self::row_height(window, cx);
-        let visible_row_count = self.visible_row_count(window, cx);
-        let table_state = self.table_interaction_state.read(cx);
-        let viewport_height = table_state
-            .scroll_handle
-            .0
-            .borrow()
-            .last_item_size
-            .map(|size| size.item.height)
-            .unwrap_or(window.viewport_size().height);
-        let loaded_commit_count = self.graph_data.commits.len();
-
-        let content_height = row_height * loaded_commit_count;
-        let max_scroll = (content_height - viewport_height).max(px(0.));
-        let scroll_offset_y = (-table_state.scroll_offset().y).clamp(px(0.), max_scroll);
-
-        let first_visible_row = (scroll_offset_y / row_height).floor() as usize;
-        let vertical_scroll_offset = scroll_offset_y - (first_visible_row as f32 * row_height);
-
-        let graph_viewport_width = self.graph_viewport_width(window, cx);
-        let graph_width = if self.graph_canvas_content_width() > graph_viewport_width {
-            self.graph_canvas_content_width()
-        } else {
-            graph_viewport_width
-        };
-        let last_visible_row = first_visible_row + visible_row_count + 1;
-
-        let viewport_range = first_visible_row.min(loaded_commit_count.saturating_sub(1))
-            ..(last_visible_row).min(loaded_commit_count);
-        let rows = self.graph_data.commits[viewport_range.clone()].to_vec();
+        let GraphViewport {
+            row_height,
+            first_visible_row,
+            vertical_scroll_offset,
+            graph_width,
+            range,
+        } = self.graph_viewport(window, cx);
+        let rows = self.graph_data.commits[range.clone()].to_vec();
         let commit_lines: Vec<_> = self
             .graph_data
             .lines
             .iter()
             .filter(|line| {
-                line.full_interval.start <= viewport_range.end
-                    && line.full_interval.end >= viewport_range.start
+                line.full_interval.start <= range.end && line.full_interval.end >= range.start
             })
             .cloned()
             .collect();
@@ -3512,6 +3562,85 @@ impl GitGraph {
         )
         .w(graph_width)
         .h_full()
+    }
+
+    fn render_graph_avatars(&self, window: &mut Window, cx: &mut Context<GitGraph>) -> AnyElement {
+        if !ProjectSettings::get_global(cx).git.graph.show_avatar {
+            return Empty.into_any_element();
+        }
+
+        let Some(repository) = self.get_repository(cx) else {
+            return Empty.into_any_element();
+        };
+        let Some(remote) = repository.update(cx, |repository, cx| self.git_remote(repository, cx))
+        else {
+            return Empty.into_any_element();
+        };
+
+        let GraphViewport {
+            row_height,
+            first_visible_row,
+            vertical_scroll_offset,
+            range,
+            ..
+        } = self.graph_viewport(window, cx);
+        let accent_colors = cx.theme().accents().clone();
+
+        let avatars = range.filter_map(|absolute_row_idx| {
+            let commit = self.graph_data.commits.get(absolute_row_idx)?;
+            let commit_data = repository.update(cx, |repository, cx| {
+                repository
+                    .fetch_commit_data(commit.data.sha, false, cx)
+                    .clone()
+            });
+            let CommitDataState::Loaded(commit_data) = commit_data else {
+                return None;
+            };
+            if !remote.host_supports_avatars() {
+                return None;
+            }
+
+            let sha: SharedString = commit.data.sha.to_string().into();
+            let avatar_url = CommitAvatarAsset::new(
+                remote.clone(),
+                sha,
+                Some(commit_data.author_email.clone()),
+                git::AuthorAvatarSize::Small,
+            );
+            let url = window.use_asset::<CommitAvatarAsset>(&avatar_url, cx)??;
+
+            let resource = Resource::Uri(SharedUri::from(url));
+            let image = window.use_asset::<ImgResourceLoader>(&resource, cx)?.ok()?;
+
+            let row_color = accent_colors.color_for_index(commit.color_idx as u32);
+            let visible_row_idx = absolute_row_idx - first_visible_row;
+            let avatar_origin = graph_avatar_origin(
+                commit.lane,
+                visible_row_idx,
+                row_height,
+                vertical_scroll_offset,
+            );
+
+            Some(
+                gpui::img(image)
+                    .id(("git-graph-avatar", absolute_row_idx))
+                    .debug_selector(|| format!("git-graph-avatar-{absolute_row_idx}"))
+                    .absolute()
+                    .left(avatar_origin.x)
+                    .top(avatar_origin.y)
+                    .size(COMMIT_AVATAR_SIZE)
+                    .rounded_full()
+                    // .border(COMMIT_AVATAR_BORDER)
+                    // .border_color(row_color)
+                    .object_fit(gpui::ObjectFit::Cover),
+            )
+        });
+
+        div()
+            .absolute()
+            .inset_0()
+            .children(avatars)
+            .into_any_element()
     }
 
     fn row_at_position(
@@ -3835,6 +3964,9 @@ impl Render for GitGraph {
                             let focus_handle = self.focus_handle.clone();
                             let table_focus_handle =
                                 self.table_interaction_state.read(cx).focus_handle.clone();
+                            let graph_canvas_layer =
+                                self.render_graph_canvas(window, cx).into_any_element();
+                            let graph_avatar_layer = self.render_graph_avatars(window, cx);
 
                             let graph_canvas = div()
                                 .id("graph-canvas")
@@ -3843,8 +3975,10 @@ impl Render for GitGraph {
                                 .cursor_pointer()
                                 .child(
                                     div()
+                                        .relative()
                                         .size_full()
-                                        .child(self.render_graph_canvas(window, cx)),
+                                        .child(graph_canvas_layer)
+                                        .child(graph_avatar_layer),
                                 )
                                 .on_scroll_wheel(cx.listener(Self::handle_graph_scroll))
                                 .on_mouse_move(cx.listener(Self::handle_graph_mouse_move))
@@ -4644,6 +4778,25 @@ mod tests {
             language_model::init(cx);
             crate::init(cx);
         });
+    }
+
+    #[test]
+    fn test_graph_avatar_origin_centers_on_commit_node() {
+        let row_height = px(24.);
+        let vertical_scroll_offset = px(3.);
+        let origin = graph_avatar_origin(2, 4, row_height, vertical_scroll_offset);
+
+        let avatar_center = point(
+            origin.x + COMMIT_AVATAR_SIZE / 2.,
+            origin.y + COMMIT_AVATAR_SIZE / 2.,
+        );
+        assert_eq!(
+            avatar_center,
+            point(
+                LEFT_PADDING + 2. * LANE_WIDTH + LANE_WIDTH / 2.,
+                4. * row_height + row_height / 2. - vertical_scroll_offset,
+            )
+        );
     }
 
     fn build_oid_to_row_map(graph: &GraphData) -> HashMap<Oid, usize> {

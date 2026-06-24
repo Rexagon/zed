@@ -10,8 +10,8 @@ use serde::Deserialize;
 use url::Url;
 
 use git::{
-    BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider, ParsedGitRemote,
-    RemoteUrl,
+    AuthorAvatarSize, BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider,
+    ParsedGitRemote, RemoteUrl,
 };
 
 use crate::get_host_from_git_remote_url;
@@ -184,6 +184,7 @@ impl GitHostingProvider for Gitea {
         commit: SharedString,
         _author_email: Option<SharedString>,
         http_client: Arc<dyn HttpClient>,
+        preferred_size: AuthorAvatarSize,
     ) -> Result<Option<Url>> {
         let commit = commit.to_string();
         let avatar_url = self
@@ -193,17 +194,17 @@ impl GitHostingProvider for Gitea {
                 let mut url = Url::parse(&author.avatar_url)?;
                 if let Some(host) = url.host_str() {
                     let size_query = if host.contains("gravatar") || host.contains("libravatar") {
-                        Some("s=128")
+                        Some(format!("s={}", preferred_size.estimated_px_size()))
                     } else if self
                         .base_url
                         .host_str()
                         .is_some_and(|base_host| host.contains(base_host))
                     {
-                        Some("size=128")
+                        Some(format!("size={}", preferred_size.estimated_px_size()))
                     } else {
                         None
                     };
-                    url.set_query(size_query);
+                    url.set_query(size_query.as_deref());
                 }
                 Ok(url)
             })

@@ -12,8 +12,8 @@ use serde::Deserialize;
 use url::Url;
 
 use git::{
-    BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider, ParsedGitRemote,
-    PullRequest, RemoteUrl,
+    AuthorAvatarSize, BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider,
+    ParsedGitRemote, PullRequest, RemoteUrl,
 };
 use urlencoding::encode;
 
@@ -111,6 +111,7 @@ impl Bitbucket {
         repo: &str,
         commit: &str,
         client: &Arc<dyn HttpClient>,
+        avatar_size: AuthorAvatarSize,
     ) -> Result<Option<String>> {
         let Some(host) = self.base_url.host_str() else {
             bail!("failed to get host from bitbucket base url");
@@ -118,7 +119,8 @@ impl Bitbucket {
         let is_self_hosted = self.is_self_hosted();
         let url = if is_self_hosted {
             format!(
-                "https://{host}/rest/api/latest/projects/{repo_owner}/repos/{repo}/commits/{commit}?avatarSize=128"
+                "https://{host}/rest/api/latest/projects/{repo_owner}/repos/{repo}/commits/{commit}?avatarSize={}",
+                avatar_size.estimated_px_size()
             )
         } else {
             format!("https://api.{host}/2.0/repositories/{repo_owner}/{repo}/commit/{commit}")
@@ -313,10 +315,11 @@ impl GitHostingProvider for Bitbucket {
         commit: SharedString,
         _author_email: Option<SharedString>,
         http_client: Arc<dyn HttpClient>,
+        preferred_size: AuthorAvatarSize,
     ) -> Result<Option<Url>> {
         let commit = commit.to_string();
         let avatar_url = self
-            .fetch_bitbucket_commit_author(repo_owner, repo, &commit, &http_client)
+            .fetch_bitbucket_commit_author(repo_owner, repo, &commit, &http_client, preferred_size)
             .await?
             .map(|avatar_url| Url::parse(&avatar_url))
             .transpose()?;

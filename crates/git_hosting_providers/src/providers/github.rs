@@ -12,8 +12,8 @@ use url::Url;
 use urlencoding::encode;
 
 use git::{
-    BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider, ParsedGitRemote,
-    PullRequest, RemoteUrl,
+    AuthorAvatarSize, BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider,
+    ParsedGitRemote, PullRequest, RemoteUrl,
 };
 
 use crate::get_host_from_git_remote_url;
@@ -279,6 +279,7 @@ impl GitHostingProvider for Github {
         commit: SharedString,
         author_email: Option<SharedString>,
         http_client: Arc<dyn HttpClient>,
+        preferred_size: AuthorAvatarSize,
     ) -> Result<Option<Url>> {
         if let Some(email) = author_email
             && let Some(avatar_url) = build_cdn_avatar_url_for_author_email(&email)?
@@ -292,7 +293,10 @@ impl GitHostingProvider for Github {
             .await?
             .map(|author| -> Result<Url, url::ParseError> {
                 let mut url = Url::parse(&author.avatar_url)?;
-                url.set_query(Some("size=128"));
+                url.set_query(Some(&format!(
+                    "size={}",
+                    preferred_size.estimated_px_size()
+                )));
                 Ok(url)
             })
             .transpose()?;

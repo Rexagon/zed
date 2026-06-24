@@ -9,8 +9,8 @@ use serde::Deserialize;
 use url::Url;
 
 use git::{
-    BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider, ParsedGitRemote,
-    RemoteUrl,
+    AuthorAvatarSize, BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider,
+    ParsedGitRemote, RemoteUrl,
 };
 
 pub struct Gitee;
@@ -143,6 +143,7 @@ impl GitHostingProvider for Gitee {
         commit: SharedString,
         _author_email: Option<SharedString>,
         http_client: Arc<dyn HttpClient>,
+        preferred_size: AuthorAvatarSize,
     ) -> Result<Option<Url>> {
         let commit = commit.to_string();
         let avatar_url = self
@@ -150,7 +151,10 @@ impl GitHostingProvider for Gitee {
             .await?
             .map(|author| -> Result<Url, url::ParseError> {
                 let mut url = Url::parse(&author.avatar_url)?;
-                url.set_query(Some("width=128"));
+                url.set_query(Some(&format!(
+                    "width={}",
+                    preferred_size.estimated_px_size()
+                )));
                 Ok(url)
             })
             .transpose()?;

@@ -5,8 +5,8 @@ use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use futures::AsyncReadExt;
 use git::{
-    BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider, ParsedGitRemote,
-    PullRequest, RemoteUrl,
+    AuthorAvatarSize, BuildCommitPermalinkParams, BuildPermalinkParams, GitHostingProvider,
+    ParsedGitRemote, PullRequest, RemoteUrl,
 };
 use gpui::SharedString;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt, Request};
@@ -171,6 +171,7 @@ impl GitHostingProvider for Chromium {
         commit: SharedString,
         _author_email: Option<SharedString>,
         http_client: Arc<dyn HttpClient>,
+        preferred_size: AuthorAvatarSize,
     ) -> Result<Option<Url>> {
         let commit = commit.to_string();
         let Some(author) = self
@@ -184,7 +185,10 @@ impl GitHostingProvider for Chromium {
             "{CHROMIUM_REVIEW_URL}/accounts/{}/avatar",
             &author.id
         ))?;
-        avatar_url.set_query(Some("size=128"));
+        avatar_url.set_query(Some(&format!(
+            "size={}",
+            preferred_size.estimated_px_size()
+        )));
 
         Ok(Some(avatar_url))
     }

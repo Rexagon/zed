@@ -7627,6 +7627,39 @@ fn version_control_page() -> SettingsPage {
         ]
     }
 
+    fn git_graph_section() -> [SettingsPageItem; 2] {
+        [
+            SettingsPageItem::SectionHeader("Git Graph"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Show Avatar",
+                description: "Show the avatar of the author of each commit in the Git graph.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("git.graph.show_avatar"),
+                    pick: |settings_content| {
+                        settings_content
+                            .git
+                            .as_ref()?
+                            .graph
+                            .as_ref()?
+                            .show_avatar
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .git
+                            .get_or_insert_default()
+                            .graph
+                            .get_or_insert_default()
+                            .show_avatar = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+        ]
+    }
+
     fn branch_picker_section() -> [SettingsPageItem; 2] {
         [
             SettingsPageItem::SectionHeader("Branch Picker"),
@@ -7724,6 +7757,7 @@ fn version_control_page() -> SettingsPage {
             git_gutter_section(),
             inline_git_blame_section(),
             git_blame_view_section(),
+            git_graph_section(),
             branch_picker_section(),
             git_hunks_section(),
         ],

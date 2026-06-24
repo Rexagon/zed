@@ -2259,6 +2259,9 @@ To interpret all `.c` files as C++, files called `MyLockFile` as TOML and files 
     "inline_blame": {
       "enabled": true
     },
+    "graph": {
+      "show_avatar": false
+    },
     "branch_picker": {
       "show_author_name": true
     },
@@ -2388,6 +2391,36 @@ Example:
   "git": {
     "inline_blame": {
       "padding": 10
+    }
+  }
+}
+```
+
+### Git Graph
+
+- Description: Configuration related to the Git graph.
+- Setting: `git.graph.show_avatar`
+- Default: `false`
+
+```json [settings]
+{
+  "git": {
+    "graph": {
+      "show_avatar": false
+    }
+  }
+}
+```
+
+**Options**
+
+1. Show commit author avatars in the Git graph:
+
+```json [settings]
+{
+  "git": {
+    "graph": {
+      "show_avatar": true
     }
   }
 }

@@ -1655,6 +1655,9 @@
     "blame": {
       "show_avatar": true,
     },
+    "graph": {
+      "show_avatar": false,
+    },
     // Control which information is shown in the branch picker.
     "branch_picker": {
       "show_author_name": true,
